@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
-
+import type { ReportProfile } from '@/lib/report';
 import Logo from '@/components/icons/logo';
 import Markdown from '@/components/shared/markdown';
 import { useFlowReportQuery } from '@/graphql/types';
@@ -12,6 +12,13 @@ type ReportState = 'content' | 'error' | 'generating' | 'loading';
 const FlowReport = () => {
     const { flowId } = useParams<{ flowId: string }>();
     const [searchParams] = useSearchParams();
+    const profileParam = (searchParams.get('profile') || '').toLowerCase();
+    const reportProfile: ReportProfile =
+    profileParam === 'pwc' || profileParam === 'pwc-executive'
+        ? 'pwc-executive'
+        : 'classic';
+
+    const reportFileSuffix = reportProfile === 'pwc-executive' ? '_pwc' : '';
     const download = searchParams.has('download');
     const silent = searchParams.has('silent');
 
@@ -49,13 +56,13 @@ const FlowReport = () => {
         }
 
         // Generate report content using flow and tasks from GraphQL response
-        const content = generateReport(data.tasks || [], data.flow);
+        const content = generateReport(data.tasks || [], data.flow, { profile: reportProfile });
         setReportContent(content);
 
         if (download) {
             // Download mode - generate PDF and download it
             setState('generating');
-            const fileName = `${generateFileName(data.flow)}.pdf`;
+            const fileName = `${generateFileName(data.flow)}${reportFileSuffix}.pdf`;
 
             generatePDFFromMarkdown(content, fileName)
                 .then(() => {

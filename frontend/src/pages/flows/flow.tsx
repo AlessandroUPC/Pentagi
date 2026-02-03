@@ -23,11 +23,26 @@ import { Log } from '@/lib/log';
 import { copyToClipboard, downloadTextFile, generateFileName, generateReport } from '@/lib/report';
 import { formatName } from '@/lib/utils/format';
 import { useFlow } from '@/providers/flow-provider';
+import type { ReportProfile } from '@/lib/report';
 
 const FlowReportDropdown = () => {
     const { flowData, flowId } = useFlow();
     const flow = flowData?.flow;
     const tasks = flowData?.tasks ?? [];
+    const REPORT_PROFILE_STORAGE_KEY = 'pentagi.reportProfile';
+
+    const getStoredReportProfile = (): ReportProfile => {
+    const value = window.localStorage.getItem(REPORT_PROFILE_STORAGE_KEY);
+    return value === 'pwc-executive' ? 'pwc-executive' : 'classic';
+    };
+
+    const [reportProfile, setReportProfile] = useState<ReportProfile>(getStoredReportProfile());
+
+    useEffect(() => {
+    window.localStorage.setItem(REPORT_PROFILE_STORAGE_KEY, reportProfile);
+    }, [reportProfile]);
+
+    const reportFileSuffix = reportProfile === 'pwc-executive' ? '_pwc' : '';
 
     // Check if flow is available for report generation
     const isReportDisabled = !flow || !flowId;
@@ -38,8 +53,8 @@ const FlowReportDropdown = () => {
             return;
         }
 
-        const reportContent = generateReport(tasks, flow);
-        const success = await copyToClipboard(reportContent);
+        const report = generateReport(tasks, flow, { profile: reportProfile });
+        const success = await copyToClipboard(report);
 
         if (success) {
             toast.success('Report copied to clipboard');
@@ -56,14 +71,15 @@ const FlowReportDropdown = () => {
 
         try {
             // Generate report content
-            const reportContent = generateReport(tasks, flow);
+            const report = generateReport(tasks, flow, { profile: reportProfile });
+
 
             // Generate file name
             const baseFileName = generateFileName(flow);
-            const fileName = `${baseFileName}.md`;
+            const fileName = `${baseFileName}${reportFileSuffix}.md`;
 
             // Download file
-            downloadTextFile(reportContent, fileName, 'text/markdown; charset=UTF-8');
+            downloadTextFile(report, fileName, 'text/markdown; charset=UTF-8');
         } catch (error) {
             Log.error('Failed to download markdown report:', error);
         }
@@ -75,7 +91,7 @@ const FlowReportDropdown = () => {
         }
 
         // Open new tab (not popup) with report page and download flag
-        const url = `/flows/${flowId}/report?download=true&silent=true`;
+        const url = `/flows/${flowId}/report?download=true&silent=true&profile=${encodeURIComponent(reportProfile)}`;
         window.open(url, '_blank');
     };
 
@@ -85,7 +101,7 @@ const FlowReportDropdown = () => {
         }
 
         // Open new tab with report page for web viewing
-        const url = `/flows/${flowId}/report`;
+        const url = `/flows/${flowId}/report?profile=${encodeURIComponent(reportProfile)}`;
         window.open(url, '_blank');
     };
 
@@ -110,6 +126,13 @@ const FlowReportDropdown = () => {
                 >
                     <ExternalLink className="size-4" />
                     Open web view
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setReportProfile('classic')}>
+                    {reportProfile === 'classic' ? '✓ ' : ''}Classic (técnico)
+                </DropdownMenuItem>
+
+                <DropdownMenuItem onClick={() => setReportProfile('pwc-executive')}>
+                    {reportProfile === 'pwc-executive' ? '✓ ' : ''}PwC Executive
                 </DropdownMenuItem>
                 <DropdownMenuItem
                     className="flex items-center gap-2"

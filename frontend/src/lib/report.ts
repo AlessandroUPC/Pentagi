@@ -8,8 +8,28 @@ import type { FlowFragmentFragment, TaskFragmentFragment } from '@/graphql/types
 
 import Markdown from '@/components/shared/markdown';
 import { StatusType } from '@/graphql/types';
-
 import { Log } from './log';
+
+export type ReportProfile = 'classic' | 'pwc-executive';
+
+export interface ReportMeta {
+  clientName?: string;
+  assetName?: string;
+  classification?: string;   // Confidencial / Uso interno, etc
+  preparedFor?: string;
+  preparedBy?: string;
+  engagementCode?: string;
+}
+
+export interface GenerateReportOptions {
+  profile?: ReportProfile;
+  meta?: ReportMeta;
+}
+
+const PWC_LOGO_URL =
+  'https://upload.wikimedia.org/wikipedia/commons/thumb/0/05/PricewaterhouseCoopers_Logo.svg/200px-PricewaterhouseCoopers_Logo.svg.png';
+
+
 
 // Helper function to get emoji for status
 const getStatusEmoji = (status: StatusType): string => {
@@ -99,66 +119,188 @@ const generateTableOfContents = (tasks: TaskFragmentFragment[], flow?: FlowFragm
     return `${toc}\n---\n\n`;
 };
 
-// Helper function to generate report content
-export const generateReport = (tasks: TaskFragmentFragment[], flow?: FlowFragmentFragment | null): string => {
-    if (!tasks || tasks.length === 0) {
-        if (flow) {
-            const flowEmoji = getStatusEmoji(flow.status);
+const formatDateEsPE = (d: Date): string => {
+  try {
+    return d.toLocaleDateString('es-PE', { year: 'numeric', month: 'long', day: '2-digit' });
+  } catch {
+    return d.toISOString().slice(0, 10);
+  }
+};
 
-            return `# ${flowEmoji} ${flow.id}. ${flow.title}\n\nNo tasks available for this flow.`;
-        }
+const detectFrameworks = (text: string): string[] => {
+  const t = (text || '').toLowerCase();
+  const found = new Set<string>();
 
-        return 'No tasks available for this flow.';
+  const checks: Array<[RegExp, string]> = [
+    [/\bowasp\b/i, 'OWASP'],
+    [/\bapi\s*security\b/i, 'OWASP API Security'],
+    [/\basvs\b/i, 'OWASP ASVS'],
+    [/\bcvss\b/i, 'CVSS'],
+    [/\bnist\b/i, 'NIST'],
+    [/\biso\s*27001\b/i, 'ISO/IEC 27001'],
+    [/\bmitre\b/i, 'MITRE ATT&CK'],
+  ];
+
+  for (const [rx, label] of checks) {
+    if (rx.test(t)) found.add(label);
+  }
+
+  return found.size ? Array.from(found) : ['OWASP', 'CVSS'];
+};
+
+const extractCvss = (text: string): string | null => {
+  const rx = /CVSS(?:\s*v\d(?:\.\d)?)?(?:\s*Base\s*Score)?\s*[:=]\s*([0-9](?:\.[0-9])?)/i;
+  const m = (text || '').match(rx);
+  return m ? m[1] : null;
+};
+
+const summarize = (md: string, maxLen = 240): string => {
+  let s = (md || '').replace(/```[\s\S]*?```/g, ' ');
+  s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1');
+  s = s.replace(/[*_`>#-]/g, ' ');
+  s = s.replace(/\s+/g, ' ').trim();
+  return s.length <= maxLen ? s : `${s.slice(0, maxLen).trim()}…`;
+};
+
+const generateClassicReport = (tasks: TaskFragmentFragment[], flow?: FlowFragmentFragment | null): string => {
+  // ← aquí puedes dejar tu implementación actual tal cual (la tuya ya está OK)
+  let report = generateTableOfContents(tasks, flow);
+
+  tasks.forEach((task) => {
+    const taskEmoji = getStatusEmoji(task.status);
+    report += `### ${taskEmoji} ${task.id}. ${task.title}\n\n`;
+    if (task.input) {
+      report += `#### Task Input\n\n`;
+      report += `${shiftMarkdownHeaders(task.input, 3)}\n\n`;
     }
+    if (task.result) report += `---\n\n${task.result}\n\n`;
 
-    const sortedTasks = [...tasks].sort((a, b) => +a.id - +b.id);
+    if (task.subtasks?.length) {
+      task.subtasks.forEach((sub) => {
+        const subEmoji = getStatusEmoji(sub.status);
+        report += `#### ${subEmoji} ${sub.id}. ${sub.title}\n\n`;
+        if (sub.description) report += `${sub.description}\n\n`;
+        if (sub.result) report += `---\n\n${sub.result}\n\n`;
+      });
+    }
+    report += `---\n\n`;
+  });
 
-    // Generate table of contents with flow header
-    let report = generateTableOfContents(tasks, flow);
+  return report.trim();
+};
 
-    sortedTasks.forEach((task, taskIndex) => {
-        // Add task title with status emoji and ID (now H3 since H1 is flow, H2 is TOC)
-        const taskEmoji = getStatusEmoji(task.status);
-        report += `### ${taskEmoji} ${task.id}. ${task.title}\n\n`;
+const generatePwcExecutiveReport = (
+  tasks: TaskFragmentFragment[],
+  flow?: FlowFragmentFragment | null,
+  meta?: ReportMeta
+): string => {
+  const now = new Date();
+  const flowTitle = flow?.title || `Flow ${flow?.id || ''}`.trim();
 
-        // Add task input with shifted headers (shift by 3 levels: H1→H4, H2→H5, etc.)
-        if (task.input?.trim()) {
-            const shiftedInput = shiftMarkdownHeaders(task.input, 3);
-            report += `${shiftedInput}\n\n`;
-        }
+  const preparedBy = meta?.preparedBy || 'PwC Perú – Cybersecurity';
+  const preparedFor = meta?.preparedFor || meta?.clientName || 'Cliente (por confirmar)';
+  const assetName = meta?.assetName || flowTitle || 'Activo (por confirmar)';
+  const classification = meta?.classification || 'Confidencial';
 
-        // Add separator and task result if not empty
-        if (task.result?.trim()) {
-            report += `---\n\n${task.result}\n\n`;
-        }
+  const allText = [
+    flowTitle,
+    ...tasks.map(t => `${t.title}\n${t.input || ''}\n${t.result || ''}`),
+  ].join('\n\n');
 
-        // Add subtasks (now H4 since tasks are H3)
-        if (task.subtasks && task.subtasks.length > 0) {
-            const sortedSubtasks = [...task.subtasks].sort((a, b) => +a.id - +b.id);
+  const frameworks = detectFrameworks(allText);
 
-            sortedSubtasks.forEach((subtask) => {
-                const subtaskEmoji = getStatusEmoji(subtask.status);
-                report += `#### ${subtaskEmoji} ${subtask.id}. ${subtask.title}\n\n`;
+  // Carátula + estructura PwC
+  const cover = [
+    `![PwC Logo](${PWC_LOGO_URL})`,
+    '',
+    '# Informe Ejecutivo de Evaluación de Seguridad',
+    `## ${flowTitle}`,
+    '',
+    `**Cliente:** ${preparedFor}  `,
+    `**Activo / Aplicación:** ${assetName}  `,
+    `**Fecha:** ${formatDateEsPE(now)}  `,
+    `**Clasificación:** ${classification}  `,
+    `**Preparado por:** ${preparedBy}`,
+    '',
+    '<div class="page-break"></div>',
+  ].join('\n');
 
-                // Add subtask description
-                if (subtask.description?.trim()) {
-                    report += `${subtask.description}\n\n`;
-                }
+  const toc = [
+    '# Índice',
+    '- [1. Resumen ejecutivo](#1-resumen-ejecutivo)',
+    '- [2. Antecedentes](#2-antecedentes)',
+    '- [3. Alcance del servicio](#3-alcance-del-servicio)',
+    '- [4. Metodología y estándares](#4-metodología-y-estándares)',
+    '- [5. Resumen de hallazgos](#5-resumen-de-hallazgos)',
+    '- [6. Hallazgos detallados](#6-hallazgos-detallados)',
+    '- [7. Recomendaciones y plan de acción](#7-recomendaciones-y-plan-de-acción)',
+    '- [8. Anexos - Evidencia técnica](#8-anexos---evidencia-técnica)',
+    '',
+    '<div class="page-break"></div>',
+  ].join('\n');
 
-                // Add subtask result with separator if not empty
-                if (subtask.result?.trim()) {
-                    report += `---\n\n${subtask.result}\n\n`;
-                }
-            });
-        }
+  // Resumen de hallazgos (heurístico)
+  const failed = tasks.filter(t => String(t.status).toLowerCase().includes('fail'));
+  const findingsTable =
+    failed.length === 0
+      ? '_No se detectaron tareas marcadas como fallo. Si existen hallazgos en el contenido técnico, ajustar este resumen._'
+      : [
+          '| ID | Hallazgo | CVSS | Resumen |',
+          '|---|---:|---:|---|',
+          ...failed.map(t => {
+            const cvss = extractCvss(t.result || '') || '—';
+            return `| T${t.id} | ${t.title.replace(/\|/g,'\\|')} | ${cvss} | ${summarize(t.result || '')} |`;
+          }),
+        ].join('\n');
 
-        // Add separator between tasks (except for the last one)
-        if (taskIndex < sortedTasks.length - 1) {
-            report += '---\n\n';
-        }
-    });
+  // Anexo técnico (dump completo)
+  const annex = generateClassicReport(tasks, flow);
 
-    return report.trim();
+  const body = [
+    toc,
+    '# 1. Resumen ejecutivo',
+    `Este informe resume los resultados de la evaluación de seguridad realizada sobre **${assetName}**.`,
+    '',
+    `**Frameworks / referencias:** ${frameworks.join(', ')}.`,
+    '',
+    '# 2. Antecedentes',
+    'Completar: contexto del cliente, motivación del servicio, restricciones, supuestos.',
+    '',
+    '# 3. Alcance del servicio',
+    'Completar: qué se evaluó (web, API, infra, cloud), qué quedó fuera, ventana de pruebas.',
+    '',
+    '# 4. Metodología y estándares',
+    'Completar: pasos de evaluación, herramientas, límites, criterios de severidad (CVSS).',
+    '',
+    '# 5. Resumen de hallazgos',
+    findingsTable,
+    '',
+    '# 6. Hallazgos detallados',
+    'Completar: cada hallazgo con impacto, evidencia, recomendación y CVSS.',
+    '',
+    '# 7. Recomendaciones y plan de acción',
+    'Completar: quick wins + plan 30/60/90.',
+    '',
+    '# 8. Anexos - Evidencia técnica',
+    annex,
+  ].join('\n\n');
+
+  return `${cover}\n\n${body}`.trim();
+};
+
+// Helper function to generate report content
+export const generateReport = (
+  tasks: TaskFragmentFragment[],
+  flow?: FlowFragmentFragment | null,
+  options: GenerateReportOptions = {},
+): string => {
+  const profile = options.profile || 'classic';
+
+  if (profile === 'pwc-executive') {
+    return generatePwcExecutiveReport(tasks, flow, options.meta);
+  }
+
+  return generateClassicReport(tasks, flow);
 };
 
 export const generateFileName = (flow: FlowFragmentFragment): string => {
@@ -270,27 +412,33 @@ const getApplicationStyles = (): string => {
     // Add base PDF-specific styles
     const pdfSpecificStyles = `
         /* PDF-specific overrides */
-        body {
-            background: white !important;
-            color: #374151 !important;
-            font-size: 14px !important;
-            line-height: 1.6 !important;
-            padding: 20px !important;
-            max-width: none !important;
+        .page-break {
+            page-break-after: always !important;
+            break-after: page !important;
         }
 
-        /* Ensure light theme for all elements */
-        * {
-            background-color: inherit !important;
-            color: inherit !important;
+        img[alt="PwC Logo"]{
+            display:block;
+            margin: 0 auto 24px auto !important;
+            max-width: 220px !important;
+            height:auto !important;
         }
 
-        /* Force light theme for code blocks */
-        .hljs {
-            background: #f8f9fa !important;
-            color: #212529 !important;
-            border: 1px solid #e9ecef !important;
-            border-radius: 0.375rem !important;
+        table{
+            border-collapse:collapse !important;
+            width:100% !important;
+            margin: 12px 0 18px 0 !important;
+        }
+        th, td{
+            border:1px solid #ddd !important;
+            padding:8px !important;
+            vertical-align:top !important;
+        }
+        th{ background:#f4f4f4 !important; font-weight:600 !important; }
+
+        pre{
+            white-space: pre-wrap !important;
+            word-wrap: break-word !important;
         }
 
         /* Print optimizations */
