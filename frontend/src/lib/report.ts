@@ -154,28 +154,35 @@ const generateClassicTOC = (tasks: TaskFragmentFragment[], flow?: FlowFragmentFr
 /** -----------------------------
  *  Classic report (tu versión, pero ordenada y consistente)
  *  ----------------------------- */
-const generateClassicReport = (tasks: TaskFragmentFragment[], flow?: FlowFragmentFragment | null): string => {
-  const sortedTasks = sortByNumericId(tasks || []);
-  let report = generateClassicTOC(sortedTasks, flow);
+type ClassicReportOptions = { includeInputs?: boolean };
+const generateClassicReport = (
+  tasks: TaskFragmentFragment[],
+  flow?: FlowFragmentFragment | null,
+  opts: ClassicReportOptions = {},
+): string => {
+  const includeInputs = opts.includeInputs ?? true;
 
-  sortedTasks.forEach((task) => {
+  let report = generateClassicTOC(tasks, flow);
+
+  tasks.forEach((task) => {
     const taskEmoji = getStatusEmoji(task.status);
     report += `### ${taskEmoji} ${task.id}. ${task.title}\n\n`;
 
-    if (task.input) {
+    if (includeInputs && task.input) {
       report += `#### Task Input\n\n`;
       report += `${shiftMarkdownHeaders(task.input, 3)}\n\n`;
     }
 
     if (task.result) report += `---\n\n${task.result}\n\n`;
 
-    const sortedSub = sortByNumericId(task.subtasks || []);
-    sortedSub.forEach((sub) => {
-      const subEmoji = getStatusEmoji(sub.status);
-      report += `#### ${subEmoji} ${sub.id}. ${sub.title}\n\n`;
-      if (sub.description) report += `${sub.description}\n\n`;
-      if (sub.result) report += `---\n\n${sub.result}\n\n`;
-    });
+    if (task.subtasks?.length) {
+      task.subtasks.forEach((sub) => {
+        const subEmoji = getStatusEmoji(sub.status);
+        report += `#### ${subEmoji} ${sub.id}. ${sub.title}\n\n`;
+        if (sub.description) report += `${sub.description}\n\n`;
+        if (sub.result) report += `---\n\n${sub.result}\n\n`;
+      });
+    }
 
     report += `---\n\n`;
   });
@@ -389,8 +396,8 @@ const generatePwcExecutiveReport = (
   const classification = metaOpt?.classification || metaJson.classification || 'Confidencial';
   const preparedBy = metaOpt?.preparedBy || 'PwC Perú – Cybersecurity';
   const engagementCode = metaOpt?.engagementCode || '';
-
   const dateStr = metaJson.date || formatDateEsPE(now);
+  const annex = generateClassicReport(tasks, flow, { includeInputs: false });
 
   const allText = [
     flowTitle,
